@@ -10,6 +10,9 @@ GraphQL support to TypeScript and JavaScript:
   API session for diagnostics, hover, completion, schema navigation, fragment
   references and rename, quick fixes, and fragment extraction.
 - **Syntax highlighting** for `.graphql`, `.gql`, and `.graphqls` files.
+- **`.graphql` files** — when your project registers `@gql.tada/content-mapper` in its
+  `tsconfig.json`, `.graphql` files get schema diagnostics, auto-completion, hover information,
+  and go-to-definition, and can be imported from TypeScript as typed documents.
 - **Document symbols** for embedded GraphQL operations and fragments in the Outline view
   and “Go to Symbol in Editor…” (`Cmd/Ctrl+Shift+O`).
 - **Inline syntax highlighting** for GraphQL documents in TypeScript/JavaScript:

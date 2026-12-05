@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { ts, init } from './ts';
 import { templates } from './ast/templates';
@@ -70,6 +72,22 @@ export interface WithProjectOptions extends Omit<CheckProjectOptions, 'files'> {
   fileOverrides?: Readonly<Record<string, string>>;
 }
 
+/** The type checker methods `withProject` supports on all compilers. */
+export type ProjectChecker = Pick<
+  ts.TypeChecker,
+  | 'getSymbolAtLocation'
+  | 'getAliasedSymbol'
+  | 'getTypeAtLocation'
+  | 'getTypeOfSymbol'
+  | 'getTypeOfSymbolAtLocation'
+  | 'getPropertiesOfType'
+  | 'getPropertyOfType'
+  | 'getIndexInfosOfType'
+  | 'getTypeArguments'
+  | 'getNonNullableType'
+  | 'typeToString'
+>;
+
 /** A project loaded by `withProject`, with GraphQLSP initialized for it. */
 export interface GraphQLSPProject {
   compiler: { name: CompilerName; version: string };
@@ -86,9 +104,9 @@ export interface GraphQLSPProject {
   /** The host GraphQLSP's API functions (e.g. `findAllCallExpressions`) take. */
   host: GraphQLSPHost;
   /** The project's type checker. On TypeScript 7.1+ and tsrs, this is the
-   * TypeScript 7.1 API's checker, with its symbols and types adapted to the
-   * TypeScript 5/6 shapes GraphQLSP relies on. Other methods pass through. */
-  checker: ts.TypeChecker;
+   * TypeScript 7.1 API's checker, with the symbols, types and index infos it
+   * returns adapted to TypeScript 5/6 shapes. Only these methods are supported. */
+  checker: ProjectChecker;
   /** The project's parsed compiler options. Enum options are numeric, and have
    * the same values on TypeScript 5/6 and the TypeScript 7.1 API. */
   compilerOptions: ts.CompilerOptions;
@@ -156,10 +174,23 @@ export function withProject<T>(
   options: WithProjectOptions,
   callback: (project: GraphQLSPProject) => T | Promise<T>
 ): Promise<T> {
-  const result = queue.then(() => runWithProject(options, callback));
+  // NOTE: A nested call would wait on the queue entry of the callback it's called from
+  if (activeProject.getStore()) {
+    return Promise.reject(
+      new Error(
+        "`withProject` and `checkProject` can't be called while a project is open. " +
+          'Call them after the current `withProject` callback has settled.'
+      )
+    );
+  }
+  const result = queue.then(() =>
+    activeProject.run(true, () => runWithProject(options, callback))
+  );
   queue = result.catch(() => {});
   return result;
 }
+
+const activeProject = new AsyncLocalStorage<boolean>();
 
 interface OpenedProject {
   /** The `typescript` namespace GraphQLSP's modules run with. */
@@ -178,17 +209,71 @@ interface ProjectLoader {
   dispose(): void;
 }
 
-type FileOverrides = Map<string, string>;
+interface FileOverrides {
+  get(fileName: string): string | undefined;
+}
+
+const realpath = (fileName: string): string | undefined => {
+  try {
+    return fs.realpathSync.native(fileName);
+  } catch (_error) {
+    return undefined;
+  }
+};
+
+// Like TypeScript, case sensitivity is detected by checking whether a
+// differently cased path of an existing file also exists
+const isCaseSensitive = (fileName: string): boolean => {
+  const swapped = fileName.replace(/\w/g, char => {
+    const upper = char.toUpperCase();
+    return upper === char ? char.toLowerCase() : upper;
+  });
+  return swapped === fileName || !fs.existsSync(swapped);
+};
 
 const toFileOverrides = (
-  overrides: WithProjectOptions['fileOverrides']
+  overrides: WithProjectOptions['fileOverrides'],
+  tsconfigPath: string
 ): FileOverrides | undefined => {
   if (!overrides) return undefined;
-  const map: FileOverrides = new Map();
-  for (const [fileName, contents] of Object.entries(overrides))
-    map.set(path.resolve(fileName), contents);
-  return map.size ? map : undefined;
+  const caseSensitive = isCaseSensitive(tsconfigPath);
+  const toKey = (fileName: string) =>
+    caseSensitive ? fileName : fileName.toLowerCase();
+  const map = new Map<string, string>();
+  for (const [fileName, contents] of Object.entries(overrides)) {
+    const resolved = path.resolve(fileName);
+    map.set(toKey(resolved), contents);
+    // Files are also matched by their real path, e.g. when they're symlinked
+    const real = realpath(resolved);
+    if (real && !map.has(toKey(real))) map.set(toKey(real), contents);
+  }
+  if (!map.size) return undefined;
+  return {
+    get(fileName) {
+      const resolved = path.resolve(fileName);
+      let contents = map.get(toKey(resolved));
+      if (contents === undefined) {
+        const real = realpath(resolved);
+        if (real) contents = map.get(toKey(real));
+      }
+      return contents;
+    },
+  };
 };
+
+const SCRIPT_KINDS: Record<string, 'TS' | 'TSX' | 'JS' | 'JSX'> = {
+  '.ts': 'TS',
+  '.mts': 'TS',
+  '.cts': 'TS',
+  '.tsx': 'TSX',
+  '.js': 'JS',
+  '.mjs': 'JS',
+  '.cjs': 'JS',
+  '.jsx': 'JSX',
+};
+
+const getScriptKind = (fileName: string) =>
+  SCRIPT_KINDS[path.extname(fileName).toLowerCase()] || 'TS';
 
 const createApiLoader = (
   modules: CompilerModules,
@@ -196,7 +281,7 @@ const createApiLoader = (
   runExternalCode: boolean,
   fileOverrides: FileOverrides | undefined
 ): ProjectLoader => {
-  let fs: object | undefined;
+  let fsCallbacks: object | undefined;
   if (fileOverrides) {
     const serverFS = modules.fs && modules.fs.serverFS;
     if (!serverFS) {
@@ -204,7 +289,7 @@ const createApiLoader = (
         `"${modules.name}@${modules.version}" doesn't support filesystem callbacks, which overriding files requires.`
       );
     }
-    fs = {
+    fsCallbacks = {
       directoryExists: serverFS.useOS,
       fileExists: serverFS.useOS,
       getAccessibleEntries: serverFS.useOS,
@@ -221,7 +306,7 @@ const createApiLoader = (
   const api = new modules.sync.API({
     cwd: path.dirname(tsconfigPath),
     runExternalCode,
-    fs,
+    fs: fsCallbacks,
   });
   return {
     readConfigFile: configPath => api.readConfigFile(configPath),
@@ -236,7 +321,7 @@ const createApiLoader = (
       return {
         parseSourceFile(fileName, text) {
           const file = api.createSourceFile(fileName, text, {
-            scriptKind: modules.ast.ScriptKind.TS,
+            scriptKind: modules.ast.ScriptKind[getScriptKind(fileName)],
           });
           retained.push(file);
           return file.sourceFile;
@@ -249,8 +334,11 @@ const createApiLoader = (
         compilerOptions: project.parsedCommandLine.options,
         fileNames: project.program.getSourceFileNames().filter(isCheckedFile),
         dispose() {
-          for (const file of retained) file.dispose();
-          snapshot.dispose();
+          try {
+            for (const file of retained.splice(0)) file.dispose();
+          } finally {
+            snapshot.dispose();
+          }
         },
       };
     },
@@ -318,7 +406,7 @@ const createLegacyLoader = (
             text,
             typescript.ScriptTarget.Latest,
             /*setParentNodes*/ true,
-            typescript.ScriptKind.TS
+            typescript.ScriptKind[getScriptKind(fileName)]
           ),
         fileNames: program
           .getSourceFiles()
@@ -343,7 +431,8 @@ async function runWithProject<T>(
   });
 
   const fileOverrides = toFileOverrides(
-    'fileOverrides' in options ? options.fileOverrides : undefined
+    'fileOverrides' in options ? options.fileOverrides : undefined,
+    tsconfigPath
   );
   const loader =
     compiler.kind === 'api'
@@ -391,7 +480,7 @@ async function runWithProject<T>(
       configPath: plugin.configPath,
       typescript: project.typescript,
       host,
-      checker: program.getTypeChecker() as ts.TypeChecker,
+      checker: program.getTypeChecker() as unknown as ProjectChecker,
       compilerOptions: project.compilerOptions,
       parseSourceFile: project.parseSourceFile,
       fileNames: project.fileNames,
@@ -400,8 +489,11 @@ async function runWithProject<T>(
   } finally {
     if (template) templates.delete(template);
     init({ typescript: previousTypeScript });
-    if (project) project.dispose();
-    loader.dispose();
+    try {
+      if (project) project.dispose();
+    } finally {
+      loader.dispose();
+    }
   }
 }
 

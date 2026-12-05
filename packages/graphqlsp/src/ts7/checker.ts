@@ -191,6 +191,8 @@ export const createChecker = (checker: any, project: any): HostChecker => {
         return { value: wrap(target.valueType) };
       } else if (key === 'keyType') {
         return { value: wrap(target.keyType) };
+      } else if (key === 'declaration') {
+        return { value: resolveHandle(target.declaration) };
       }
       return undefined;
     });

@@ -273,12 +273,16 @@ export function getGraphQLDiagnostics(
     return resolveTemplate(node, filename, info).combinedText;
   });
 
+  // NOTE: The file name is part of the key, since cached diagnostics reference
+  // their source file, and files may have identical text (e.g. mapped files)
   const cacheKey = fnv1a(
-    isCallExpression
-      ? source.getText() +
+    filename +
+      '\0' +
+      (isCallExpression
+        ? source.getText() +
           fragments.map(x => print(x)).join('-') +
           schema.version
-      : texts.join('-') + schema.version
+        : texts.join('-') + schema.version)
   );
 
   let tsDiagnostics: ts.Diagnostic[];

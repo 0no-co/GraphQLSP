@@ -55,6 +55,8 @@ export const createTypeScriptNamespace = (
     TypeFormatFlags: sync.TypeFormatFlags,
     DiagnosticCategory: sync.DiagnosticCategory,
 
+    ScriptKind: ast.ScriptKind,
+
     forEachChild: <T>(
       node: ts.Node,
       cbNode: (node: ts.Node) => T | undefined,

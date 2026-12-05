@@ -106,6 +106,36 @@ const toOriginalSpan = (
   };
 };
 
+/** A source position, with 1-based lines and columns. */
+export interface SourcePosition {
+  fileName: string;
+  line: number;
+  col: number;
+}
+
+const lineStartsBySource = new WeakMap<object, number[]>();
+
+/** Converts an offset in a source file to a 1-based position in its file.
+ *
+ * @remarks
+ * Offsets in content-mapped files (TypeScript 7.1+, e.g. `.vue`) are offsets
+ * in their virtual TypeScript, and are mapped back to the original file.
+ */
+export const getSourcePosition = (
+  sourceFile: ts.SourceFile,
+  position: number
+): SourcePosition => {
+  const source = sourceFile as unknown as MappedSourceFile;
+  const span = toOriginalSpan(source, position, 0);
+  let lineStarts = lineStartsBySource.get(sourceFile);
+  if (!lineStarts) {
+    lineStarts = getLineStarts(span.text);
+    lineStartsBySource.set(sourceFile, lineStarts);
+  }
+  const { line, column } = toLineAndColumn(lineStarts, span.start);
+  return { fileName: sourceFile.fileName, line, col: column };
+};
+
 /** Converts TypeScript diagnostics to plain `CheckDiagnostic`s.
  *
  * @remarks

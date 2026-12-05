@@ -20,11 +20,15 @@ import { createTypeScriptNamespace } from './ts7/namespace';
 import { createChecker } from './ts7/checker';
 import { readPluginConfig } from './ts7/config';
 import type { ReadConfigFile } from './ts7/config';
-import { toCheckDiagnostics } from './ts7/report';
-import type { CheckDiagnostic } from './ts7/report';
+import { toCheckDiagnostics, getSourcePosition } from './ts7/report';
+import type { CheckDiagnostic, SourcePosition } from './ts7/report';
 
 export type { CompilerName };
-export type { CheckDiagnostic, CheckSeverity } from './ts7/report';
+export type {
+  CheckDiagnostic,
+  CheckSeverity,
+  SourcePosition,
+} from './ts7/report';
 export { createLanguageServerSession } from './session';
 // Re-exported so they share the `ts` namespace `withProject` initializes,
 // even when `./api` is loaded as a separate (e.g. CommonJS) module instance
@@ -110,8 +114,25 @@ export interface GraphQLSPProject {
   /** The project's parsed compiler options. Enum options are numeric, and have
    * the same values on TypeScript 5/6 and the TypeScript 7.1 API. */
   compilerOptions: ts.CompilerOptions;
-  /** Absolute paths of the project's non-declaration script files outside of `node_modules`. */
+  /** Absolute paths of the project's non-declaration script files outside of
+   * `node_modules`, including files that are only imported. */
   fileNames: string[];
+  /** Absolute paths of the files the `tsconfig.json` includes (its root files),
+   * filtered like `fileNames`. */
+  rootFileNames: string[];
+  /** Resolves an import's module specifier like the program did, to the
+   * resolved file's absolute path. */
+  resolveModule(
+    moduleSpecifier: ts.StringLiteralLike,
+    sourceFile: ts.SourceFile
+  ): string | undefined;
+  /** Converts an offset in a source file to a 1-based position. In
+   * content-mapped files (TypeScript 7.1+, e.g. `.vue`), the offset is mapped
+   * back to the original file. */
+  getSourcePosition(
+    sourceFile: ts.SourceFile,
+    position: number
+  ): SourcePosition;
   /** Parses a TypeScript file outside of the project, e.g. to read a generated file. */
   parseSourceFile(fileName: string, text: string): ts.SourceFile;
   getSourceFile(fileName: string): ts.SourceFile | undefined;
@@ -200,6 +221,12 @@ interface OpenedProject {
   parseSourceFile(fileName: string, text: string): ts.SourceFile;
   /** The project's files that are checked by default. */
   fileNames: string[];
+  /** The project's root files, filtered like `fileNames`. */
+  rootFileNames: string[];
+  resolveModule(
+    moduleSpecifier: ts.StringLiteralLike,
+    sourceFile: ts.SourceFile
+  ): string | undefined;
   dispose(): void;
 }
 
@@ -333,6 +360,15 @@ const createApiLoader = (
         },
         compilerOptions: project.parsedCommandLine.options,
         fileNames: project.program.getSourceFileNames().filter(isCheckedFile),
+        rootFileNames:
+          project.parsedCommandLine.fileNames.filter(isCheckedFile),
+        resolveModule(moduleSpecifier, sourceFile) {
+          const resolved = project.program.getResolvedModuleFromModuleSpecifier(
+            moduleSpecifier as any,
+            sourceFile.fileName
+          );
+          return resolved ? resolved.resolvedFileName : undefined;
+        },
         dispose() {
           try {
             for (const file of retained.splice(0)) file.dispose();
@@ -412,6 +448,22 @@ const createLegacyLoader = (
           .getSourceFiles()
           .map(source => source.fileName)
           .filter(isCheckedFile),
+        rootFileNames: parsed.fileNames.filter(isCheckedFile),
+        resolveModule(moduleSpecifier, sourceFile) {
+          const resolved = typescript.resolveModuleName(
+            moduleSpecifier.text,
+            sourceFile.fileName,
+            parsed.options,
+            host || typescript.sys,
+            /*cache*/ undefined,
+            /*redirectedReference*/ undefined,
+            // NOTE: `getModeForUsageLocation` was added to programs in TypeScript 5.3
+            program.getModeForUsageLocation
+              ? program.getModeForUsageLocation(sourceFile, moduleSpecifier)
+              : undefined
+          ).resolvedModule;
+          return resolved ? resolved.resolvedFileName : undefined;
+        },
         dispose() {},
       };
     },
@@ -484,6 +536,9 @@ async function runWithProject<T>(
       compilerOptions: project.compilerOptions,
       parseSourceFile: project.parseSourceFile,
       fileNames: project.fileNames,
+      rootFileNames: project.rootFileNames,
+      resolveModule: project.resolveModule,
+      getSourcePosition,
       getSourceFile: fileName => program.getSourceFile(fileName),
     });
   } finally {

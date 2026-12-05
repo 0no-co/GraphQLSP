@@ -49,6 +49,7 @@ beforeAll(() => {
   fs.mkdirSync(path.join(projectPath, 'src/a'), { recursive: true });
   fs.mkdirSync(path.join(projectPath, 'src/b'), { recursive: true });
   fs.mkdirSync(path.join(projectPath, 'actual'), { recursive: true });
+  fs.mkdirSync(path.join(projectPath, 'outside'), { recursive: true });
   for (const file of ['graphql.ts', 'introspection.d.ts'])
     fs.copyFileSync(
       path.join(fixturePath, 'src', file),
@@ -80,6 +81,21 @@ beforeAll(() => {
   fs.writeFileSync(
     path.join(projectPath, 'src/use.ts'),
     "import { value } from './linked/value.js';\nexport const used = value;\n"
+  );
+  // A file outside of the tsconfig's `include` that's only imported, and an ambient module
+  fs.writeFileSync(
+    path.join(projectPath, 'outside/extra.ts'),
+    'export const extra = 1;\n'
+  );
+  fs.writeFileSync(
+    path.join(projectPath, 'src/ambient.d.ts'),
+    "declare module 'virtual:*' {\n  const value: string;\n  export default value;\n}\n"
+  );
+  fs.writeFileSync(
+    path.join(projectPath, 'src/imports.ts'),
+    "import { extra } from '../outside/extra.js';\n" +
+      "import label from 'virtual:label';\n" +
+      'export const values = [extra, label];\n'
   );
 }, 60_000);
 
@@ -132,6 +148,51 @@ describe.each(compilers)('withProject with $label', compiler => {
           'export const value = "override" as const;\n',
       })
     ).toBe('"override"');
+  }, 60_000);
+
+  it('lists root files and resolves imports like the program', async () => {
+    const result = await withProject(options, project => {
+      const importsPath = path.join(projectPath, 'src/imports.ts');
+      const sourceFile = project.getSourceFile(importsPath)!;
+      const relative = (fileName: string | undefined) =>
+        fileName && path.relative(projectPath, fileName);
+      return {
+        rootFileNames: project.rootFileNames.map(relative).sort(),
+        fileNames: project.fileNames.map(relative).sort(),
+        resolved: sourceFile.statements
+          .filter(statement =>
+            project.typescript.isImportDeclaration(statement)
+          )
+          .map((statement: any) =>
+            relative(
+              project.resolveModule(statement.moduleSpecifier, sourceFile)
+            )
+          ),
+      };
+    });
+    expect(result.fileNames).toContain('outside/extra.ts');
+    expect(result.rootFileNames).toContain('src/imports.ts');
+    expect(result.rootFileNames).not.toContain('outside/extra.ts');
+    expect(result.rootFileNames).not.toContain('src/ambient.d.ts');
+    // Ambient modules aren't resolved to a file, even though their symbol has a declaration
+    expect(result.resolved).toEqual(['outside/extra.ts', undefined]);
+  }, 60_000);
+
+  it('converts offsets to 1-based positions', async () => {
+    const position = await withProject(options, project => {
+      const sourceFile = project.getSourceFile(
+        path.join(projectPath, 'src/imports.ts')
+      )!;
+      return project.getSourcePosition(
+        sourceFile,
+        sourceFile.text.indexOf('label]')
+      );
+    });
+    expect(position).toEqual({
+      fileName: path.join(projectPath, 'src/imports.ts'),
+      line: 3,
+      col: 31,
+    });
   }, 60_000);
 
   it('parses .tsx files outside of the project as TSX', async () => {

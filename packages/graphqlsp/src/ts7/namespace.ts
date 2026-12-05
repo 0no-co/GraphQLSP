@@ -49,6 +49,8 @@ export const createTypeScriptNamespace = (
       SyntaxKind.NoSubstitutionTemplateLiteral
     ),
     isFunctionLike,
+    isTypeAssertionExpression:
+      is.isTypeAssertionExpression || kindIs(SyntaxKind.TypeAssertionExpression),
     isClassLike: is.isClassLikeDeclaration,
     isObjectLiteralElement: (node: ts.Node | undefined) =>
       !!node &&

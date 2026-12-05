@@ -108,13 +108,16 @@ export interface CheckProjectResult {
   diagnostics: CheckDiagnostic[];
 }
 
-// Content-mapped files (e.g. `.graphql`) are part of the program as virtual
-// TypeScript, but their mappers report their diagnostics, so only TypeScript
-// and JavaScript files are checked
-const isScriptFile = (fileName: string) => /\.[cm]?[jt]sx?$/.test(fileName);
+// Content-mapped files are part of the program as virtual TypeScript. Mapped
+// GraphQL files (e.g. `.graphql`) aren't checked, since their mappers report
+// their diagnostics, but other mapped files (e.g. `.vue` or `.svelte`) contain
+// `graphql()` calls in their virtual TypeScript, so they're checked, and their
+// diagnostics are mapped back to the original file. JSON files are never checked
+const isCheckableFile = (fileName: string) =>
+  !/\.(?:json|graphql|gql)$/i.test(fileName);
 
 const isCheckedFile = (fileName: string) =>
-  isScriptFile(fileName) &&
+  isCheckableFile(fileName) &&
   !/\.d\.[cm]?ts$/.test(fileName) &&
   !/[\\/]node_modules[\\/]/.test(fileName);
 
@@ -416,7 +419,7 @@ async function runCheck(
   await schema.ready;
 
   const files = options.files
-    ? options.files.map(file => path.resolve(file)).filter(isScriptFile)
+    ? options.files.map(file => path.resolve(file)).filter(isCheckableFile)
     : project.fileNames;
 
   const diagnostics: CheckDiagnostic[] = [];

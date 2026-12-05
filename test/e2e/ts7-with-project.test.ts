@@ -1,0 +1,149 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+import url from 'node:url';
+
+import {
+  checkProject,
+  withProject,
+  type CompilerName,
+} from '../../packages/graphqlsp/src/check';
+
+const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
+const fixturePath = path.resolve(__dirname, 'fixture-project-ts7');
+// NOTE: Inside the fixture, so that its `node_modules` resolve
+const projectPath = path.join(fixturePath, '.tmp-with-project');
+const tsconfigPath = path.join(projectPath, 'tsconfig.json');
+const require = createRequire(path.join(fixturePath, 'tsconfig.json'));
+const workspaceRequire = createRequire(import.meta.url);
+
+const compilers: { label: string; name: CompilerName; packagePath: string }[] =
+  [
+    {
+      label: 'TypeScript 5/6',
+      name: 'typescript',
+      packagePath: workspaceRequire.resolve('typescript/package.json'),
+    },
+    {
+      label: 'TypeScript 7',
+      name: 'typescript',
+      packagePath: require.resolve('typescript-7/package.json'),
+    },
+    {
+      label: 'tsrs',
+      name: 'tsrs',
+      packagePath: require.resolve('tsrs/package.json'),
+    },
+  ];
+
+const INVALID = `import { graphql } from '../graphql.js';
+
+export const Query = graphql(\`
+  query { pokemons { id nmae } }
+\`);
+`;
+
+beforeAll(() => {
+  fs.rmSync(projectPath, { recursive: true, force: true });
+  fs.mkdirSync(path.join(projectPath, 'src/a'), { recursive: true });
+  fs.mkdirSync(path.join(projectPath, 'src/b'), { recursive: true });
+  fs.mkdirSync(path.join(projectPath, 'actual'), { recursive: true });
+  for (const file of ['graphql.ts', 'introspection.d.ts'])
+    fs.copyFileSync(
+      path.join(fixturePath, 'src', file),
+      path.join(projectPath, 'src', file)
+    );
+  fs.copyFileSync(
+    path.join(fixturePath, 'schema.graphql'),
+    path.join(projectPath, 'schema.graphql')
+  );
+  const tsconfig = JSON.parse(
+    fs.readFileSync(path.join(fixturePath, 'tsconfig.json'), 'utf8')
+  );
+  tsconfig.compilerOptions.plugins[0].trackFieldUsage = false;
+  tsconfig.compilerOptions.plugins[0].shouldCheckForColocatedFragments = false;
+  fs.writeFileSync(tsconfigPath, JSON.stringify(tsconfig));
+  // Two files with identical text, which mustn't share cached diagnostics
+  fs.writeFileSync(path.join(projectPath, 'src/a/query.ts'), INVALID);
+  fs.writeFileSync(path.join(projectPath, 'src/b/query.ts'), INVALID);
+  // A file imported through a symlink
+  fs.writeFileSync(
+    path.join(projectPath, 'actual/value.ts'),
+    'export const value = "disk" as const;\n'
+  );
+  fs.symlinkSync(
+    path.join(projectPath, 'actual'),
+    path.join(projectPath, 'src/linked'),
+    'dir'
+  );
+  fs.writeFileSync(
+    path.join(projectPath, 'src/use.ts'),
+    "import { value } from './linked/value.js';\nexport const used = value;\n"
+  );
+}, 60_000);
+
+afterAll(() => {
+  fs.rmSync(projectPath, { recursive: true, force: true });
+});
+
+describe.each(compilers)('withProject with $label', compiler => {
+  const options = {
+    tsconfigPath,
+    compiler: compiler.name,
+    compilerPath: compiler.packagePath,
+  };
+
+  it('reports diagnostics of files with identical text in their own file', async () => {
+    const result = await checkProject(options);
+    const files = result.diagnostics
+      .map(diagnostic => path.relative(projectPath, diagnostic.file))
+      .sort();
+    expect(files).toEqual(['src/a/query.ts', 'src/b/query.ts']);
+  }, 60_000);
+
+  it('rejects nested calls and recovers afterwards', async () => {
+    await expect(
+      withProject(options, () => checkProject(options))
+    ).rejects.toThrow("can't be called while a project is open");
+    // A project opened after the rejection isn't blocked
+    await expect(
+      withProject(options, project => project.fileNames.length)
+    ).resolves.toBeGreaterThan(0);
+  }, 60_000);
+
+  it('overrides files that are imported through symlinks', async () => {
+    const getValueType = (fileOverrides?: Record<string, string>) =>
+      withProject({ ...options, fileOverrides }, project => {
+        const sourceFile = project.getSourceFile(
+          path.join(projectPath, 'src/use.ts')
+        )!;
+        const statement = sourceFile.statements[1] as any;
+        const declaration = statement.declarationList.declarations[0];
+        return project.checker.typeToString(
+          project.checker.getTypeAtLocation(declaration.name)
+        );
+      });
+    expect(await getValueType()).toBe('"disk"');
+    // The override is keyed by the symlinked path, while TypeScript reads the real path
+    expect(
+      await getValueType({
+        [path.join(projectPath, 'src/linked/value.ts')]:
+          'export const value = "override" as const;\n',
+      })
+    ).toBe('"override"');
+  }, 60_000);
+
+  it('parses .tsx files outside of the project as TSX', async () => {
+    const isJsx = await withProject(options, project => {
+      const sourceFile = project.parseSourceFile(
+        '/virtual/View.tsx',
+        'export const view = <div />;\n'
+      );
+      const statement = sourceFile.statements[0] as any;
+      const initializer = statement.declarationList.declarations[0].initializer;
+      return project.typescript.isJsxSelfClosingElement(initializer);
+    });
+    expect(isJsx).toBe(true);
+  }, 60_000);
+});

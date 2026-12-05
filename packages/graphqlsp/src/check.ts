@@ -94,6 +94,8 @@ export interface GraphQLSPProject {
   compilerOptions: ts.CompilerOptions;
   /** Absolute paths of the project's non-declaration script files outside of `node_modules`. */
   fileNames: string[];
+  /** Parses a TypeScript file outside of the project, e.g. to read a generated file. */
+  parseSourceFile(fileName: string, text: string): ts.SourceFile;
   getSourceFile(fileName: string): ts.SourceFile | undefined;
 }
 
@@ -161,6 +163,7 @@ interface OpenedProject {
   typescript: typeof ts;
   program: HostProgram;
   compilerOptions: ts.CompilerOptions;
+  parseSourceFile(fileName: string, text: string): ts.SourceFile;
   /** The project's files that are checked by default. */
   fileNames: string[];
   dispose(): void;
@@ -226,7 +229,15 @@ const createApiLoader = (
         throw new Error(`Could not load the project of "${tsconfigPath}".`);
       }
       const checker = createChecker(project.checker, project);
+      const retained: { dispose(): void }[] = [];
       return {
+        parseSourceFile(fileName, text) {
+          const file = api.createSourceFile(fileName, text, {
+            scriptKind: modules.ast.ScriptKind.TS,
+          });
+          retained.push(file);
+          return file.sourceFile;
+        },
         typescript: createTypeScriptNamespace(modules),
         program: {
           getSourceFile: fileName => project.program.getSourceFile(fileName),
@@ -235,6 +246,7 @@ const createApiLoader = (
         compilerOptions: project.parsedCommandLine.options,
         fileNames: project.program.getSourceFileNames().filter(isCheckedFile),
         dispose() {
+          for (const file of retained) file.dispose();
           snapshot.dispose();
         },
       };
@@ -297,6 +309,14 @@ const createLegacyLoader = (
         typescript,
         program,
         compilerOptions: parsed.options,
+        parseSourceFile: (fileName, text) =>
+          typescript.createSourceFile(
+            fileName,
+            text,
+            typescript.ScriptTarget.Latest,
+            /*setParentNodes*/ true,
+            typescript.ScriptKind.TS
+          ),
         fileNames: program
           .getSourceFiles()
           .map(source => source.fileName)
@@ -370,6 +390,7 @@ async function runWithProject<T>(
       host,
       checker: program.getTypeChecker() as ts.TypeChecker,
       compilerOptions: project.compilerOptions,
+      parseSourceFile: project.parseSourceFile,
       fileNames: project.fileNames,
       getSourceFile: fileName => program.getSourceFile(fileName),
     });

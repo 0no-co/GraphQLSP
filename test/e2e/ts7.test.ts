@@ -296,3 +296,47 @@ describe('withProject fileOverrides', () => {
     60_000
   );
 });
+
+describe('withProject parseSourceFile', () => {
+  it.each([
+    {
+      label: 'TypeScript 5/6',
+      name: 'typescript' as const,
+      packagePath: workspaceRequire.resolve('typescript/package.json'),
+    },
+    ...compilers,
+  ])(
+    'parses files outside of the project with $label',
+    async compiler => {
+      const result = await withProject(
+        {
+          tsconfigPath,
+          compiler: compiler.name,
+          compilerPath: compiler.packagePath,
+        },
+        project => {
+          const ts = project.typescript;
+          const text = '// @hash abc\ninterface setupCache { "a": 1; }\n';
+          const sourceFile = project.parseSourceFile(
+            '/virtual/cache.d.ts',
+            text
+          );
+          const [statement] = sourceFile.statements;
+          const comments =
+            ts.getLeadingCommentRanges(text, statement.pos) || [];
+          return {
+            isInterface: ts.isInterfaceDeclaration(statement),
+            text: statement.getText(sourceFile),
+            comment: comments.map(c => text.slice(c.pos, c.end)),
+          };
+        }
+      );
+      expect(result).toEqual({
+        isInterface: true,
+        text: 'interface setupCache { "a": 1; }',
+        comment: ['// @hash abc'],
+      });
+    },
+    60_000
+  );
+});

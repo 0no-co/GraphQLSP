@@ -90,6 +90,9 @@ export interface GraphQLSPProject {
    * TypeScript 7.1 API's checker, with its symbols and types adapted to the
    * TypeScript 5/6 shapes GraphQLSP relies on. Other methods pass through. */
   checker: ts.TypeChecker;
+  /** The project's parsed compiler options. Enum options are numeric, and have
+   * the same values on TypeScript 5/6 and the TypeScript 7.1 API. */
+  compilerOptions: ts.CompilerOptions;
   /** Absolute paths of the project's non-declaration script files outside of `node_modules`. */
   fileNames: string[];
   getSourceFile(fileName: string): ts.SourceFile | undefined;
@@ -158,6 +161,7 @@ interface OpenedProject {
   /** The `typescript` namespace GraphQLSP's modules run with. */
   typescript: typeof ts;
   program: HostProgram;
+  compilerOptions: ts.CompilerOptions;
   /** The project's files that are checked by default. */
   fileNames: string[];
   dispose(): void;
@@ -229,6 +233,7 @@ const createApiLoader = (
           getSourceFile: fileName => project.program.getSourceFile(fileName),
           getTypeChecker: () => checker,
         },
+        compilerOptions: project.parsedCommandLine.options,
         fileNames: project.program.getSourceFileNames().filter(isCheckedFile),
         dispose() {
           snapshot.dispose();
@@ -292,6 +297,7 @@ const createLegacyLoader = (
       return {
         typescript,
         program,
+        compilerOptions: parsed.options,
         fileNames: program
           .getSourceFiles()
           .map(source => source.fileName)
@@ -364,6 +370,7 @@ async function runWithProject<T>(
       typescript: project.typescript,
       host,
       checker: program.getTypeChecker() as ts.TypeChecker,
+      compilerOptions: project.compilerOptions,
       fileNames: project.fileNames,
       getSourceFile: fileName => program.getSourceFile(fileName),
     });

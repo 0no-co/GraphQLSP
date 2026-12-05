@@ -23,6 +23,9 @@ export interface CompilerModules {
   ast: any;
   /** `typescript/ast/is`: node type guards. */
   is: any;
+  /** `typescript/fs`: filesystem helpers, e.g. `serverFS`. Missing in some
+   * earlier releases. */
+  fs: any;
 }
 
 /** A TypeScript 5/6 installation, which still has the compiler API. */
@@ -100,13 +103,15 @@ export const loadCompiler = async (
     const sync = resolveTarget(exports[`${prefix}sync`]);
     const ast = resolveTarget(exports[`${prefix}ast`]);
     const is = resolveTarget(exports[`${prefix}ast/is`]);
+    const fsTarget = resolveTarget(exports[`${prefix}fs`]);
     if (!sync || !ast || !is) continue;
     const load = (target: string) =>
       import(pathToFileURL(path.resolve(packageDir, target)).href);
-    const [syncModule, astModule, isModule] = await Promise.all([
+    const [syncModule, astModule, isModule, fsModule] = await Promise.all([
       load(sync),
       load(ast),
       load(is),
+      fsTarget ? load(fsTarget) : undefined,
     ]);
     return {
       kind: 'api',
@@ -115,6 +120,7 @@ export const loadCompiler = async (
       sync: syncModule,
       ast: astModule,
       is: isModule,
+      fs: fsModule,
     };
   }
 

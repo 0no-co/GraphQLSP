@@ -63,7 +63,12 @@ export interface CheckProjectOptions {
   runExternalCode?: boolean;
 }
 
-export type WithProjectOptions = Omit<CheckProjectOptions, 'files'>;
+export interface WithProjectOptions extends Omit<CheckProjectOptions, 'files'> {
+  /** Contents to read files as instead of their contents on disk, keyed by
+   * absolute path. This only replaces files the project already includes or
+   * imports; it doesn't add files to the project. */
+  fileOverrides?: Readonly<Record<string, string>>;
+}
 
 /** A project loaded by `withProject`, with GraphQLSP initialized for it. */
 export interface GraphQLSPProject {
@@ -163,14 +168,50 @@ interface ProjectLoader {
   dispose(): void;
 }
 
+type FileOverrides = Map<string, string>;
+
+const toFileOverrides = (
+  overrides: WithProjectOptions['fileOverrides']
+): FileOverrides | undefined => {
+  if (!overrides) return undefined;
+  const map: FileOverrides = new Map();
+  for (const [fileName, contents] of Object.entries(overrides))
+    map.set(path.resolve(fileName), contents);
+  return map.size ? map : undefined;
+};
+
 const createApiLoader = (
   modules: CompilerModules,
   tsconfigPath: string,
-  runExternalCode: boolean
+  runExternalCode: boolean,
+  fileOverrides: FileOverrides | undefined
 ): ProjectLoader => {
+  let fs: object | undefined;
+  if (fileOverrides) {
+    const serverFS = modules.fs && modules.fs.serverFS;
+    if (!serverFS) {
+      throw new Error(
+        `"${modules.name}@${modules.version}" doesn't support filesystem callbacks, which overriding files requires.`
+      );
+    }
+    fs = {
+      directoryExists: serverFS.useOS,
+      fileExists: serverFS.useOS,
+      getAccessibleEntries: serverFS.useOS,
+      realpath: serverFS.useOS,
+      stat: serverFS.useOS,
+      writeFile: serverFS.noop,
+      removeFile: serverFS.noop,
+      readFile(fileName: string) {
+        const override = fileOverrides.get(path.resolve(fileName));
+        return override !== undefined ? override : serverFS.useOS;
+      },
+    };
+  }
   const api = new modules.sync.API({
     cwd: path.dirname(tsconfigPath),
     runExternalCode,
+    fs,
   });
   return {
     readConfigFile: configPath => api.readConfigFile(configPath),
@@ -199,7 +240,10 @@ const createApiLoader = (
   };
 };
 
-const createLegacyLoader = (compiler: LegacyCompiler): ProjectLoader => {
+const createLegacyLoader = (
+  compiler: LegacyCompiler,
+  fileOverrides: FileOverrides | undefined
+): ProjectLoader => {
   const typescript: typeof ts = compiler.typescript;
   return {
     readConfigFile: configPath =>
@@ -223,10 +267,26 @@ const createLegacyLoader = (compiler: LegacyCompiler): ProjectLoader => {
       if (!parsed) {
         throw new Error(`Could not load the project of "${tsconfigPath}".`);
       }
+      let host: ts.CompilerHost | undefined;
+      if (fileOverrides) {
+        host = typescript.createCompilerHost(parsed.options);
+        const { readFile, getSourceFile } = host;
+        host.readFile = fileName => {
+          const override = fileOverrides.get(path.resolve(fileName));
+          return override !== undefined ? override : readFile(fileName);
+        };
+        host.getSourceFile = (fileName, languageVersion, ...rest) => {
+          const override = fileOverrides.get(path.resolve(fileName));
+          return override !== undefined
+            ? typescript.createSourceFile(fileName, override, languageVersion)
+            : getSourceFile(fileName, languageVersion, ...rest);
+        };
+      }
       const program = typescript.createProgram({
         rootNames: parsed.fileNames,
         options: parsed.options,
         projectReferences: parsed.projectReferences,
+        host,
       });
       return {
         typescript,
@@ -253,10 +313,18 @@ async function runWithProject<T>(
     packagePath: options.compilerPath,
   });
 
+  const fileOverrides = toFileOverrides(
+    'fileOverrides' in options ? options.fileOverrides : undefined
+  );
   const loader =
     compiler.kind === 'api'
-      ? createApiLoader(compiler, tsconfigPath, !!options.runExternalCode)
-      : createLegacyLoader(compiler);
+      ? createApiLoader(
+          compiler,
+          tsconfigPath,
+          !!options.runExternalCode,
+          fileOverrides
+        )
+      : createLegacyLoader(compiler, fileOverrides);
   const previousTypeScript = ts;
   let project: OpenedProject | undefined;
   let template: string | undefined;

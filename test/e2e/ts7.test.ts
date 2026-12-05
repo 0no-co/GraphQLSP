@@ -241,3 +241,58 @@ describe('withProject', () => {
     await expect(legacyProject).resolves.toBeDefined();
   }, 60_000);
 });
+
+describe('withProject fileOverrides', () => {
+  const graphqlPath = path.join(projectPath, 'src/graphql.ts');
+  // Replaces the `graphql()` function, so documents' types reflect the override
+  const override = `
+    export declare function graphql(document: string, fragments?: readonly unknown[]): 'overridden';
+    graphql.persisted = (() => {}) as any;
+  `;
+
+  const getDocumentType = (options: Parameters<typeof withProject>[0]) =>
+    withProject(options, project => {
+      const sourceFile = project.getSourceFile(
+        path.join(projectPath, 'src/valid.ts')
+      )!;
+      // The first call expression is the fixture's `graphql()` call
+      let call: any = undefined;
+      const visit = (node: any): void => {
+        if (!call && project.typescript.isCallExpression(node)) call = node;
+        else project.typescript.forEachChild(node, visit);
+      };
+      visit(sourceFile);
+      return project.checker.typeToString(
+        project.checker.getTypeAtLocation(call)
+      );
+    });
+
+  it.each([
+    {
+      label: 'TypeScript 5/6',
+      compilerPath: workspaceRequire.resolve('typescript/package.json'),
+      name: 'typescript' as const,
+    },
+    ...compilers,
+  ])(
+    'reads overridden files with $label',
+    async compiler => {
+      const options = {
+        tsconfigPath,
+        compiler: compiler.name,
+        compilerPath:
+          'compilerPath' in compiler
+            ? compiler.compilerPath
+            : compiler.packagePath,
+      };
+      expect(await getDocumentType(options)).not.toBe('"overridden"');
+      expect(
+        await getDocumentType({
+          ...options,
+          fileOverrides: { [graphqlPath]: override },
+        })
+      ).toBe('"overridden"');
+    },
+    60_000
+  );
+});

@@ -10,6 +10,7 @@ import type { HostChecker } from '../host';
  *   have to be resolved to nodes against the project
  * - types have `getTypes()` instead of `types`, and no `isUnionOrIntersection()`
  * - types' `symbol` is a reference rather than a symbol (`getSymbol()`)
+ * - symbols have `name` and `escapedName`, but no `getName()` or `getEscapedName()`
  *
  * Symbols, types, and signatures are wrapped in proxies providing these, and
  * are unwrapped again when they're passed back to the checker.
@@ -106,6 +107,10 @@ export const createChecker = (checker: any, project: any): HostChecker => {
         };
       } else if (key === 'valueDeclaration') {
         return { value: resolveHandle(target.valueDeclaration) };
+      } else if (key === 'getName') {
+        return { value: () => target.name };
+      } else if (key === 'getEscapedName') {
+        return { value: () => target.escapedName };
       }
       return undefined;
     });

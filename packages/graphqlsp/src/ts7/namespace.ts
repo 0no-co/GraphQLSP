@@ -51,6 +51,8 @@ export const createTypeScriptNamespace = (
     getLeadingCommentRanges: ast.getLeadingCommentRanges,
     SymbolFlags: sync.SymbolFlags,
     TypeFlags: sync.TypeFlags,
+    ObjectFlags: sync.ObjectFlags,
+    TypeFormatFlags: sync.TypeFormatFlags,
     DiagnosticCategory: sync.DiagnosticCategory,
 
     forEachChild: <T>(

@@ -4,7 +4,12 @@
   "commit": false,
   "access": "public",
   "baseBranch": "main",
-  "ignore": ["example", "fixtures", "vscode-graphqlsp"],
+  "ignore": [
+    "example",
+    "fixtures",
+    "fixture-script-mapper",
+    "vscode-graphqlsp"
+  ],
   "updateInternalDependencies": "minor",
   "snapshot": {
     "prereleaseTemplate": "{tag}-{commit}",

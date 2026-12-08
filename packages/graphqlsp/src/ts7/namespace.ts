@@ -31,7 +31,12 @@ export const createTypeScriptNamespace = (
     SyntaxKind,
     SymbolFlags: sync.SymbolFlags,
     TypeFlags: sync.TypeFlags,
+    ObjectFlags: sync.ObjectFlags,
+    TypeFormatFlags: sync.TypeFormatFlags,
     DiagnosticCategory: sync.DiagnosticCategory,
+
+    getLeadingCommentRanges: ast.getLeadingCommentRanges,
+    ScriptKind: ast.ScriptKind,
 
     forEachChild: <T>(
       node: ts.Node,
@@ -47,6 +52,9 @@ export const createTypeScriptNamespace = (
       SyntaxKind.NoSubstitutionTemplateLiteral
     ),
     isFunctionLike,
+    isTypeAssertionExpression:
+      is.isTypeAssertionExpression ||
+      kindIs(SyntaxKind.TypeAssertionExpression),
     isClassLike: is.isClassLikeDeclaration,
     isObjectLiteralElement: (node: ts.Node | undefined) =>
       !!node &&

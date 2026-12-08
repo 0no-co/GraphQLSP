@@ -196,7 +196,8 @@ export function withProject<T>(
   callback: (project: GraphQLSPProject) => T | Promise<T>
 ): Promise<T> {
   // NOTE: A nested call would wait on the queue entry of the callback it's called from
-  if (activeProject.getStore()) {
+  const active = activeProject.getStore();
+  if (active && active.open) {
     return Promise.reject(
       new Error(
         "`withProject` and `checkProject` can't be called while a project is open. " +
@@ -204,14 +205,23 @@ export function withProject<T>(
       )
     );
   }
-  const result = queue.then(() =>
-    activeProject.run(true, () => runWithProject(options, callback))
-  );
+  const result = queue.then(() => {
+    // Async work the callback schedules inherits this context, and may outlive
+    // the callback, so it's marked as closed once the project is disposed
+    const context = { open: true };
+    return activeProject.run(context, async () => {
+      try {
+        return await runWithProject(options, callback);
+      } finally {
+        context.open = false;
+      }
+    });
+  });
   queue = result.catch(() => {});
   return result;
 }
 
-const activeProject = new AsyncLocalStorage<boolean>();
+const activeProject = new AsyncLocalStorage<{ open: boolean }>();
 
 interface OpenedProject {
   /** The `typescript` namespace GraphQLSP's modules run with. */

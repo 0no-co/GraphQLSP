@@ -128,6 +128,16 @@ describe.each(compilers)('withProject with $label', compiler => {
     ).resolves.toBeGreaterThan(0);
   }, 60_000);
 
+  it('allows async work scheduled by a callback to open a project after it settles', async () => {
+    let later!: Promise<number>;
+    await withProject(options, () => {
+      later = new Promise(resolve => setTimeout(resolve, 10)).then(() =>
+        withProject(options, project => project.fileNames.length)
+      );
+    });
+    await expect(later).resolves.toBeGreaterThan(0);
+  }, 60_000);
+
   it('overrides files that are imported through symlinks', async () => {
     const getValueType = (fileOverrides?: Record<string, string>) =>
       withProject({ ...options, fileOverrides }, project => {

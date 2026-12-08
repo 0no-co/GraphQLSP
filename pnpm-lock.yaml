@@ -368,6 +368,9 @@ importers:
         specifier: ^16.0.0
         version: 16.8.1
     devDependencies:
+      fixture-script-mapper:
+        specifier: workspace:*
+        version: link:../fixture-script-mapper
       tsrs:
         specifier: 0.18.0-ts7.1.0-dev.20260929
         version: 0.18.0-ts7.1.0-dev.20260929
@@ -401,6 +404,8 @@ importers:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
+
+  test/e2e/fixture-script-mapper: {}
 
 packages:
 

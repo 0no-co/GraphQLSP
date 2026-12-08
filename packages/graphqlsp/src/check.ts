@@ -24,6 +24,17 @@ import type { CheckDiagnostic } from './ts7/report';
 export type { CompilerName };
 export type { CheckDiagnostic, CheckSeverity } from './ts7/report';
 export { createLanguageServerSession } from './session';
+// Re-exported so they share the `ts` namespace `withProject` initializes,
+// even when `./api` is loaded as a separate (e.g. CommonJS) module instance
+export {
+  findAllCallExpressions,
+  findAllPersistedCallExpressions,
+  getDocumentReferenceFromDocumentNode,
+  getDocumentReferenceFromTypeQuery,
+  unrollTadaFragments,
+} from './api';
+export type { FindAllCallExpressionsOptions } from './api';
+export type { GraphQLSPHost } from './host';
 export type {
   LanguageServerCheckResult,
   LanguageServerSession,
@@ -50,6 +61,32 @@ export interface CheckProjectOptions {
    * so this is opt-in. Only applies to TypeScript 7.1+ and tsrs.
    * @defaultValue `false` */
   runExternalCode?: boolean;
+}
+
+export type WithProjectOptions = Omit<CheckProjectOptions, 'files'>;
+
+/** A project loaded by `withProject`, with GraphQLSP initialized for it. */
+export interface GraphQLSPProject {
+  compiler: { name: CompilerName; version: string };
+  /** Absolute path of the loaded `tsconfig.json`. */
+  tsconfigPath: string;
+  /** The GraphQLSP plugin entry's configuration. */
+  config: Record<string, any>;
+  /** Path of the `tsconfig.json` declaring the plugin entry, which may be an
+   * extended configuration. Relative schema paths resolve from its directory. */
+  configPath: string;
+  /** The `typescript` namespace GraphQLSP runs with. On TypeScript 7.1+ and
+   * tsrs, this adapts the TypeScript 7.1 API's AST utilities. */
+  typescript: typeof ts;
+  /** The host GraphQLSP's API functions (e.g. `findAllCallExpressions`) take. */
+  host: GraphQLSPHost;
+  /** The project's type checker. On TypeScript 7.1+ and tsrs, this is the
+   * TypeScript 7.1 API's checker, with its symbols and types adapted to the
+   * TypeScript 5/6 shapes GraphQLSP relies on. Other methods pass through. */
+  checker: ts.TypeChecker;
+  /** Absolute paths of the project's non-declaration script files outside of `node_modules`. */
+  fileNames: string[];
+  getSourceFile(fileName: string): ts.SourceFile | undefined;
 }
 
 export interface CheckProjectResult {
@@ -89,7 +126,24 @@ let queue: Promise<unknown> = Promise.resolve();
 export function checkProject(
   options: CheckProjectOptions
 ): Promise<CheckProjectResult> {
-  const result = queue.then(() => runCheck(options));
+  return withProject(options, project => runCheck(project, options));
+}
+
+/** Loads a project with TypeScript (5, 6, or 7.1+) or tsrs and initializes
+ * GraphQLSP for it, for the duration of `callback`.
+ *
+ * @remarks
+ * This lets tools run GraphQLSP's API functions (re-exported from this
+ * module) and the project's type checker on the TypeScript 7.1 API, which
+ * has no compiler API to create programs with. GraphQLSP's modules share a
+ * single `ts` namespace, so only one project is open at a time, and the
+ * project is disposed when `callback` settles. Schemas aren't loaded.
+ */
+export function withProject<T>(
+  options: WithProjectOptions,
+  callback: (project: GraphQLSPProject) => T | Promise<T>
+): Promise<T> {
+  const result = queue.then(() => runWithProject(options, callback));
   queue = result.catch(() => {});
   return result;
 }
@@ -188,9 +242,10 @@ const createLegacyLoader = (compiler: LegacyCompiler): ProjectLoader => {
   };
 };
 
-async function runCheck(
-  options: CheckProjectOptions
-): Promise<CheckProjectResult> {
+async function runWithProject<T>(
+  options: WithProjectOptions,
+  callback: (project: GraphQLSPProject) => T | Promise<T>
+): Promise<T> {
   const tsconfigPath = path.resolve(options.tsconfigPath);
   const logger = options.logger || (() => {});
   const compiler = await loadCompiler(options.compiler || 'typescript', {
@@ -232,44 +287,63 @@ async function runCheck(
       },
     };
 
-    const schema = loadSchema(host, logger, {
-      rootPath: path.dirname(plugin.configPath),
-      watch: false,
-      persist: false,
-    });
-    await schema.ready;
-
-    const files = options.files
-      ? options.files.map(file => path.resolve(file)).filter(isScriptFile)
-      : project.fileNames;
-
-    const diagnostics: CheckDiagnostic[] = [];
-    const lineStartsByFile = new Map<string, number[]>();
-    for (const file of files) {
-      let fileDiagnostics: ts.Diagnostic[] | undefined;
-      try {
-        fileDiagnostics = getGraphQLDiagnostics(file, schema, host);
-      } catch (error) {
-        throw new Error(`Failed to check "${file}": ${error}`, {
-          cause: error,
-        });
-      }
-
-      diagnostics.push(
-        ...toCheckDiagnostics(file, fileDiagnostics || [], lineStartsByFile)
-      );
-    }
-
-    return {
+    return await callback({
       compiler: { name: compiler.name, version: compiler.version },
       tsconfigPath,
-      files,
-      diagnostics,
-    };
+      config: plugin.config,
+      configPath: plugin.configPath,
+      typescript: project.typescript,
+      host,
+      checker: program.getTypeChecker() as ts.TypeChecker,
+      fileNames: project.fileNames,
+      getSourceFile: fileName => program.getSourceFile(fileName),
+    });
   } finally {
     if (template) templates.delete(template);
     init({ typescript: previousTypeScript });
     if (project) project.dispose();
     loader.dispose();
   }
+}
+
+async function runCheck(
+  project: GraphQLSPProject,
+  options: CheckProjectOptions
+): Promise<CheckProjectResult> {
+  const { host } = project;
+  const logger = options.logger || (() => {});
+  const schema = loadSchema(host, logger, {
+    rootPath: path.dirname(project.configPath),
+    watch: false,
+    persist: false,
+  });
+  await schema.ready;
+
+  const files = options.files
+    ? options.files.map(file => path.resolve(file)).filter(isScriptFile)
+    : project.fileNames;
+
+  const diagnostics: CheckDiagnostic[] = [];
+  const lineStartsByFile = new Map<string, number[]>();
+  for (const file of files) {
+    let fileDiagnostics: ts.Diagnostic[] | undefined;
+    try {
+      fileDiagnostics = getGraphQLDiagnostics(file, schema, host);
+    } catch (error) {
+      throw new Error(`Failed to check "${file}": ${error}`, {
+        cause: error,
+      });
+    }
+
+    diagnostics.push(
+      ...toCheckDiagnostics(file, fileDiagnostics || [], lineStartsByFile)
+    );
+  }
+
+  return {
+    compiler: project.compiler,
+    tsconfigPath: project.tsconfigPath,
+    files,
+    diagnostics,
+  };
 }

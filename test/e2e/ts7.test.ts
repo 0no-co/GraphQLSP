@@ -5,6 +5,8 @@ import url from 'node:url';
 
 import {
   checkProject,
+  findAllCallExpressions,
+  withProject,
   type CheckDiagnostic,
   type CompilerName,
 } from '../../packages/graphqlsp/src/check';
@@ -163,5 +165,79 @@ describe.each(compilers)('checkProject with $label', compiler => {
     });
     expect(result.files).toEqual([path.join(projectPath, 'src/valid.ts')]);
     expect(result.diagnostics).toEqual([]);
+  }, 60_000);
+});
+
+const describeProject = (options: Parameters<typeof withProject>[0]) =>
+  withProject(options, project => {
+    const ts = project.typescript;
+    const sourceFile = project.getSourceFile(
+      path.join(projectPath, 'src/valid.ts')
+    )!;
+    return findAllCallExpressions(sourceFile, project.host, {
+      collectFragments: false,
+    }).nodes.map(({ node }) => {
+      const call = node.parent as import('typescript').CallExpression;
+      const type = project.checker.getTypeAtLocation(call);
+      return {
+        document: ts.isStringLiteralLike(node) ? node.text.trim() : null,
+        symbol: type.symbol && type.symbol.getEscapedName(),
+        type: project.checker.typeToString(
+          type,
+          call,
+          ts.TypeFormatFlags.NoTruncation |
+            ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope
+        ),
+      };
+    });
+  });
+
+describe('withProject', () => {
+  const legacyProject = describeProject({
+    tsconfigPath,
+    compilerPath: workspaceRequire.resolve('typescript/package.json'),
+  });
+
+  it('loads the project with TypeScript 5/6', async () => {
+    const documents = await legacyProject;
+    expect(documents.length).toBeGreaterThan(0);
+    for (const document of documents) {
+      expect(document.symbol).toBe('TadaDocumentNode');
+      expect(document.type).toMatch(/^TadaDocumentNode</);
+    }
+  }, 60_000);
+
+  it.each(compilers)(
+    'finds documents and their types with $label',
+    async compiler => {
+      const documents = await describeProject({
+        tsconfigPath,
+        compiler: compiler.name,
+        compilerPath: compiler.packagePath,
+      });
+      // NOTE: TypeScript 7 may print members in another order (e.g. symbol-keyed ones first)
+      const sortMembers = (type: string) =>
+        type
+          .split(/[;{}]\s*/)
+          .map(member => member.trim())
+          .sort();
+      const normalize = (documents: Awaited<typeof legacyProject>) =>
+        documents.map(document => ({
+          ...document,
+          type: sortMembers(document.type),
+        }));
+      expect(normalize(documents)).toEqual(normalize(await legacyProject));
+    },
+    60_000
+  );
+
+  it('disposes the project once the callback settles', async () => {
+    await expect(
+      withProject({ tsconfigPath, compiler: 'typescript' }, () => {
+        throw new Error('callback failed');
+      })
+    ).rejects.toThrow('callback failed');
+    // A failed callback doesn't block later projects
+    await expect(legacyProject).resolves.toBeDefined();
   }, 60_000);
 });

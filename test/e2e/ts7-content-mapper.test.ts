@@ -1,92 +1,157 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
 
-import { checkProject } from '../../packages/graphqlsp/src/check';
+import { checkProject, withProject } from '../../packages/graphqlsp/src/check';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
-
-// A project in the TypeScript 7 fixture whose `.graphql` files are mapped by a
-// minimal content mapper (`mapped/mapper`) to modules exporting their documents
-// through an aliased `graphql()`, like @gql.tada/content-mapper
-const projectPath = path.resolve(__dirname, 'fixture-project-ts7', 'mapped');
+const fixturePath = path.resolve(__dirname, 'fixture-project-ts7');
+// NOTE: Inside the fixture, so that its `node_modules` (and content mapper) resolve
+const projectPath = path.join(fixturePath, '.tmp-content-mapper');
 const tsconfigPath = path.join(projectPath, 'tsconfig.json');
-const compilerPath = createRequire(tsconfigPath).resolve(
-  'typescript-7/package.json'
-);
+const require = createRequire(path.join(fixturePath, 'tsconfig.json'));
+const compilerPath = require.resolve('typescript-7/package.json');
 
-// tsrs's API doesn't run content mappers yet (as of 0.18), even with `runExternalCode`
-const skip =
-  !!process.env.GRAPHQLSP_TS7_COMPILER &&
-  process.env.GRAPHQLSP_TS7_COMPILER !== 'typescript';
+// `fixture-script-mapper` maps `.vue` and `.svelte` files to the TypeScript in
+// their `<script>` block, like a framework's content mapper would
+const VUE = `<template>
+  <div>{{ name }}</div>
+</template>
 
-const check = async (runExternalCode: boolean) => {
-  const result = await checkProject({
-    tsconfigPath,
-    compilerPath,
-    runExternalCode,
-  });
-  return {
-    files: result.files.map(file => path.relative(projectPath, file)).sort(),
-    diagnostics: result.diagnostics.map(diagnostic => ({
-      file: path.relative(projectPath, diagnostic.file),
-      line: diagnostic.line,
-      column: diagnostic.column,
-      code: diagnostic.code,
-      message: diagnostic.message,
-    })),
-  };
-};
+<script setup lang="ts">
+import { graphql } from './graphql.js';
 
-describe.skipIf(skip)('checkProject with content mappers', () => {
-  beforeAll(() => {
-    // TypeScript resolves content mappers from node_modules
-    const link = path.join(
-      projectPath,
-      'node_modules',
-      'graphqlsp-test-content-mapper'
+const name = 'Pikachu';
+
+export const PokemonQuery = graphql(\`
+  query VuePokemon {
+    pokemon(id: "1") {
+      id
+      notAField
+    }
+  }
+\`);
+</script>
+`;
+
+const SVELTE = `<script lang="ts">
+  import { graphql } from './graphql.js';
+
+  export let name: string = 'Bulbasaur';
+
+  const PokemonQuery = graphql(\`
+    query SveltePokemon {
+      pokemon(id: "1") {
+        id
+        alsoNotAField
+      }
+    }
+  \`);
+</script>
+
+<p>{name}</p>
+`;
+
+beforeAll(() => {
+  fs.rmSync(projectPath, { recursive: true, force: true });
+  fs.mkdirSync(path.join(projectPath, 'src'), { recursive: true });
+  for (const file of ['graphql.ts', 'introspection.d.ts'])
+    fs.copyFileSync(
+      path.join(fixturePath, 'src', file),
+      path.join(projectPath, 'src', file)
     );
-    fs.mkdirSync(path.dirname(link), { recursive: true });
-    fs.rmSync(link, { force: true });
-    fs.symlinkSync(path.join(projectPath, 'mapper'), link, 'junction');
-  });
+  fs.copyFileSync(
+    path.join(fixturePath, 'schema.graphql'),
+    path.join(projectPath, 'schema.graphql')
+  );
+  const tsconfig = JSON.parse(
+    fs.readFileSync(path.join(fixturePath, 'tsconfig.json'), 'utf8')
+  );
+  tsconfig.compilerOptions.plugins[0].trackFieldUsage = false;
+  tsconfig.compilerOptions.plugins[0].shouldCheckForColocatedFragments = false;
+  tsconfig.contentMappers = [
+    { package: 'fixture-script-mapper', extensions: ['.vue', '.svelte'] },
+  ];
+  fs.writeFileSync(tsconfigPath, JSON.stringify(tsconfig));
+  fs.writeFileSync(path.join(projectPath, 'src/Pokemon.vue'), VUE);
+  fs.writeFileSync(path.join(projectPath, 'src/Pokemon.svelte'), SVELTE);
+}, 60_000);
 
-  it("doesn't find documents in mapped files without runExternalCode", async () => {
-    const { diagnostics } = await check(false);
-    expect(diagnostics).toEqual([
-      expect.objectContaining({
-        file: 'src/persisted.ts',
-        line: 6,
-        message: 'Can\'t find reference to "PokemonDoc".',
-      }),
-      expect.objectContaining({
-        file: 'src/persisted.ts',
-        line: 9,
-        message: 'Can\'t find reference to "PokemonDoc".',
-      }),
-    ]);
-  });
+afterAll(() => {
+  fs.rmSync(projectPath, { recursive: true, force: true });
+});
 
-  it('resolves documents in mapped files with runExternalCode', async () => {
-    const { files, diagnostics } = await check(true);
-    // The mapped `.graphql` files are part of the program, but aren't checked,
-    // since their mapper reports their diagnostics
-    expect(files).toEqual([
-      path.join('..', 'src', 'graphql.ts'),
+describe('content-mapped files on TypeScript 7.1', () => {
+  const check = async (runExternalCode: boolean) => {
+    const result = await checkProject({
+      tsconfigPath,
+      compilerPath,
+      runExternalCode,
+    });
+    return {
+      files: result.files.map(file => path.relative(projectPath, file)).sort(),
+      diagnostics: result.diagnostics.map(diagnostic => ({
+        file: path.relative(projectPath, diagnostic.file),
+        line: diagnostic.line,
+        column: diagnostic.column,
+        code: diagnostic.code,
+        message: diagnostic.message,
+      })),
+    };
+  };
+
+  it('reports diagnostics in mapped files at their original positions', async () => {
+    const result = await check(true);
+    expect(result.files).toEqual([
+      path.join('src', 'Pokemon.svelte'),
+      path.join('src', 'Pokemon.vue'),
       path.join('src', 'graphql.ts'),
-      path.join('src', 'persisted.ts'),
     ]);
-    // The first hash matches the mapped document, the second one doesn't
-    expect(diagnostics).toEqual([
+    expect(result.diagnostics).toEqual([
       {
-        file: 'src/persisted.ts',
-        line: 9,
-        column: 47,
-        code: 520103,
-        message: "The persisted document's hash is outdated",
+        file: path.join('src', 'Pokemon.svelte'),
+        line: 10,
+        column: 9,
+        code: 52001,
+        message: expect.stringContaining('alsoNotAField'),
+      },
+      {
+        file: path.join('src', 'Pokemon.vue'),
+        line: 14,
+        column: 7,
+        code: 52001,
+        message: expect.stringContaining('notAField'),
       },
     ]);
-  });
+  }, 60_000);
+
+  it("doesn't check mapped files without runExternalCode", async () => {
+    const result = await check(false);
+    expect(result.files).toEqual([path.join('src', 'graphql.ts')]);
+    expect(result.diagnostics).toEqual([]);
+  }, 60_000);
+
+  it('converts offsets in mapped files to positions in the original file', async () => {
+    const position = await withProject(
+      { tsconfigPath, compilerPath, runExternalCode: true },
+      project => {
+        const fileName = path.join(projectPath, 'src/Pokemon.vue');
+        expect(project.rootFileNames).toContain(fileName);
+        const sourceFile = project.getSourceFile(fileName)!;
+        // The source file's text is the mapped TypeScript
+        expect(sourceFile.text).not.toContain('<template>');
+        return project.getSourcePosition(
+          sourceFile,
+          sourceFile.text.indexOf('graphql(')
+        );
+      }
+    );
+    expect(position).toEqual({
+      fileName: path.join(projectPath, 'src/Pokemon.vue'),
+      line: 10,
+      col: 29,
+    });
+  }, 60_000);
 });

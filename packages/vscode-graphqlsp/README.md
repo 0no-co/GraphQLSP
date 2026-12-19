@@ -82,7 +82,7 @@ to the native server's API session instead. **TypeScript 7.1+** is required;
    install a compatible TypeScript native extension, such as
    [TypeScript Native Preview](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview).
 2. Install TypeScript 7.1+ in your project. Local validation used
-   `npm install -D typescript@7.1.0-beta`.
+   `npm install -D typescript@^7.1.2`.
 3. Select that SDK and enable native mode. The locally tested `.vscode/settings.json` is:
 
    ```json

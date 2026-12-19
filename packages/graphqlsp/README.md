@@ -256,8 +256,8 @@ tarball rather than assuming a registry release includes these changes:
 ```sh
 # Replace the path with the downloaded/local package path.
 npm install -D "/absolute/path/to/graphqlsp-ts7-local.tgz"
-# The prerelease used for local validation:
-npm install -D typescript@7.1.0-beta
+# TypeScript 7.1 or later (local validation used 7.1.2):
+npm install -D typescript@^7.1.2
 ```
 
 Keep your existing `tsconfig.json` plugin entry, and set the LSP client's

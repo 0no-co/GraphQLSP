@@ -51,7 +51,7 @@ pnpm --filter vscode-graphqlsp build
 ```
 
 The workspace compiler remains TS 5/6 for building and compatibility tests. The
-native fixture installs `typescript-7` as an alias of TypeScript 7.1.0-beta, so
+native fixture installs `typescript-7` as an alias of TypeScript 7.1.2, so
 native testing does not replace the workspace compiler.
 
 ## Regression tests and typechecks
@@ -153,15 +153,31 @@ This contains the native cleanup race; it does not repair it upstream.
 
 The editor features were first exercised on Windows with VS Code 1.136.2,
 TypeScriptTeam.native-preview 1.0.1, and TypeScript 7.1.0-beta, through a
-Windows relay that has since been removed. Those results don't cover the
-supported macOS and Linux paths; rerun the regression suite and the editor
-harness there before release. These are local validation results, not claims
-about every TypeScript or editor extension version.
+Windows relay that has since been removed.
 
-The released native extension uses its older API shape; the newer middleware
-adapter is covered by unit tests, not an actual released-editor run. The
-`package-vscode.yaml` workflow builds, tests and packages on macOS and Linux.
-It does not run the actual desktop-editor harness.
+The supported macOS path was then validated on macOS (Apple silicon) with
+Node.js 26.7, VS Code 1.149.0-insider, TypeScriptTeam.native-preview 1.1.0,
+and TypeScript 7.1.2:
+
+- The complete regression suite passed. The only skipped tests were the
+  `tsrs` language-server sessions, which the pinned `tsrs` dev build does not
+  implement.
+- The editor harness passed all 13 checks against the packaged VSIX.
+- Native extension 1.1.0 exposes `registerLspMiddleware`, so that run went
+  through the middleware adapter for hover and completion, not the older API
+  shape.
+- 12 consecutive open/hover/shutdown cycles of `graphqlsp --stdio` completed
+  native shutdown in under 50 ms each without reaching the two-second
+  fallback. That is one scenario on one machine, so the fallback stays.
+
+Linux has only been covered by CI, which runs the regression tests and
+packaging but not the desktop-editor harness. These are local validation
+results, not claims about every TypeScript or editor extension version.
+
+The older native API shape (extension 1.0.x) keeps its unit coverage and the
+Windows run above. The `package-vscode.yaml` workflow builds, tests and
+packages on macOS and Linux. It does not run the actual desktop-editor
+harness.
 
 The npm changeset and extension version are independent. This local work does
 not publish either artifact; CI packaging and Marketplace publishing are

@@ -14,6 +14,10 @@ minimumReleaseAgeExclude:
   - '@0no-co/*'
   - '@gql.tada/*'
   - 'gql.tada'
+  # The TypeScript 7.1 fixture tests the latest tsrs release, which CI
+  # installs as soon as it's published
+  - 'tsrs'
+  - '@tsrs/*'
 
 overrides:
   typescript: ^6.0.3

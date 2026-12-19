@@ -73,9 +73,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: typescript@beta
+          - name: typescript@latest
             compiler: typescript
-            package: typescript-7@npm:typescript@beta
+            package: typescript-7@npm:typescript@latest
             experimental: false
           - name: typescript@next
             compiler: typescript

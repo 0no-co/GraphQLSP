@@ -313,6 +313,9 @@ const SCRIPT_KINDS: Record<string, 'TS' | 'TSX' | 'JS' | 'JSX'> = {
 const getScriptKind = (fileName: string) =>
   SCRIPT_KINDS[path.extname(fileName).toLowerCase()] || 'TS';
 
+const isScriptFile = (fileName: string) =>
+  path.extname(fileName).toLowerCase() in SCRIPT_KINDS;
+
 const createApiLoader = (
   modules: CompilerModules,
   tsconfigPath: string,
@@ -356,6 +359,11 @@ const createApiLoader = (
       }
       const checker = createChecker(project.checker, project);
       const retained: { dispose(): void }[] = [];
+      // NOTE: Without runExternalCode, TypeScript 7.1.2+ still includes files
+      // matching a content mapper's extensions (e.g. `.vue`), but with empty
+      // contents, since the mapper doesn't run. They aren't checked
+      const isProjectFile = (fileName: string) =>
+        isCheckedFile(fileName) && (runExternalCode || isScriptFile(fileName));
       return {
         parseSourceFile(fileName, text) {
           const file = api.createSourceFile(fileName, text, {
@@ -370,9 +378,9 @@ const createApiLoader = (
           getTypeChecker: () => checker,
         },
         compilerOptions: project.parsedCommandLine.options,
-        fileNames: project.program.getSourceFileNames().filter(isCheckedFile),
+        fileNames: project.program.getSourceFileNames().filter(isProjectFile),
         rootFileNames:
-          project.parsedCommandLine.fileNames.filter(isCheckedFile),
+          project.parsedCommandLine.fileNames.filter(isProjectFile),
         resolveModule(moduleSpecifier, sourceFile) {
           const resolved = project.program.getResolvedModuleFromModuleSpecifier(
             moduleSpecifier as any,

@@ -15,6 +15,7 @@ language-server API.
 - Will warn you when you are importing from a file that is exporting fragments that you're not using
 - An "Extract to fragment" refactor that moves selected fields into a new co-located fragment (in `graphql()` call-expression mode)
 - The VS Code extension adds GraphQL operations and fragments to the Outline view and symbol navigation
+- Typed imports, schema validation, and editor features for `.graphql` files (see [`.graphql` files](#graphql-files))
 
 > Note that this plugin does not do syntax highlighting, for that you still need something like
 > [the VSCode/... plugin](https://marketplace.visualstudio.com/items?itemName=GraphQL.vscode-graphql-syntax)
@@ -387,6 +388,46 @@ restarting the server creates a fresh API session.
 For the proxy, capture stderr without mixing it into stdout. For VS Code,
 open the **GraphQLSP** Output channel; TS 5/6 plugin logs
 are in **TypeScript: Open TS Server log**.
+
+## `.graphql` files
+
+GraphQLSP can type and check `.graphql` files with [`@gql.tada/content-mapper`](https://github.com/0no-co/gql.tada/tree/main/packages/content-mapper),
+the content mapper TypeScript 7.1+ uses to import `.graphql` files as `gql.tada` documents.
+Install it and register it in your `tsconfig.json`, next to the plugin:
+
+```json
+{
+  "compilerOptions": {
+    "plugins": [
+      {
+        "name": "@0no-co/graphqlsp",
+        "schema": "./schema.graphql",
+        "tadaOutputLocation": "./src/graphql-env.d.ts"
+      }
+    ]
+  },
+  "contentMappers": [
+    {
+      "package": "@gql.tada/content-mapper",
+      "extensions": [".graphql"],
+      "options": { "module": "./src/graphql.ts" }
+    }
+  ]
+}
+```
+
+TypeScript 5 and 6 ignore the `contentMappers` key, but GraphQLSP reads it and loads the content
+mapper from your project. The entry may also come from a config your `tsconfig.json` extends, in which
+case its `module` option, like in TypeScript 7.1, stays relative to your project's `tsconfig.json`. In your editor, `.graphql` files then:
+
+- can be imported from TypeScript (`import { GetPokemons } from './pokemons.graphql'`), with each
+  operation and fragment typed by your `graphql()` function,
+- are validated against your schema, with completions, hover information, and go-to-definition,
+- support find references and rename for fragments across `.graphql` and TypeScript files.
+
+Editors only send `.graphql` files to the TypeScript server when an extension asks for it, which the
+GraphQLSP VSCode extension does. Outside of your editor, `tsc` only understands `.graphql` imports from
+TypeScript 7.1 onwards (with `tsc --runExternalCode`).
 
 ## Tracking unused fields
 

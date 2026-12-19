@@ -123,8 +123,15 @@ export async function runLanguageServer(): Promise<void> {
     throw new Error(
       'The GraphQLSP LSP proxy requires TypeScript 7.1 or newer.'
     );
+  // NOTE: TypeScript's binary is `tsc`, tsrs's is `tsrs`
   const bin =
-    typeof manifest.bin === 'string' ? manifest.bin : manifest.bin.tsc;
+    typeof manifest.bin === 'string'
+      ? manifest.bin
+      : manifest.bin && (manifest.bin.tsc || manifest.bin[manifest.name]);
+  if (!bin)
+    throw new Error(
+      `"${manifest.name}@${manifest.version}" doesn't provide a compiler binary.`
+    );
   const server = spawn(
     process.execPath,
     [

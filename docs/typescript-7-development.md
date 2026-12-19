@@ -51,8 +51,10 @@ pnpm --filter vscode-graphqlsp build
 ```
 
 The workspace compiler remains TS 5/6 for building and compatibility tests. The
-native fixture installs `typescript-7` as an alias of TypeScript 7.1.2, so
-native testing does not replace the workspace compiler.
+native fixture installs `typescript-7` as an alias of TypeScript 7.1.2, and
+tsrs 7.1.0, so native testing does not replace the workspace compiler. The
+TypeScript 7 suites run against both; set `GRAPHQLSP_TS7_COMPILER=typescript`
+or `GRAPHQLSP_TS7_COMPILER=tsrs` to run them against one, as CI does.
 
 ## Regression tests and typechecks
 
@@ -160,8 +162,8 @@ Node.js 26.7, VS Code 1.149.0-insider, TypeScriptTeam.native-preview 1.1.0,
 and TypeScript 7.1.2:
 
 - The complete regression suite passed. The only skipped tests were the
-  `tsrs` language-server sessions, which the pinned `tsrs` dev build does not
-  implement.
+  `tsrs` language-server sessions, which the `tsrs` dev build pinned at the
+  time did not implement. The fixture now pins tsrs 7.1.0, which does.
 - The editor harness passed all 13 checks against the packaged VSIX.
 - Native extension 1.1.0 exposes `registerLspMiddleware`, so that run went
   through the middleware adapter for hover and completion, not the older API

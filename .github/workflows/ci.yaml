@@ -123,7 +123,19 @@ jobs:
       - name: Install ${{ matrix.name }}
         run: pnpm --filter ./test/e2e/fixture-project-ts7 add --save-dev ${{ matrix.package }}
 
+      # The LSP proxy tests run the built `graphqlsp` binary
+      - name: Build
+        run: pnpm --filter @0no-co/graphqlsp run build
+
       - name: Test
-        run: pnpm exec vitest run test/e2e/ts7.test.ts test/e2e/ts7-session.test.ts
+        run: >-
+          pnpm exec vitest run --no-file-parallelism
+          test/e2e/ts7.test.ts
+          test/e2e/ts7-session.test.ts
+          test/e2e/ts7-with-project.test.ts
+          test/e2e/ts7-content-mapper.test.ts
+          test/e2e/ts7-sfc-content-mapper.test.ts
+          test/e2e/lsp-proxy.test.ts
+          test/e2e/lsp-shutdown.test.ts
         env:
           GRAPHQLSP_TS7_COMPILER: ${{ matrix.compiler }}

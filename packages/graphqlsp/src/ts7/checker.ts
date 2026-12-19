@@ -10,10 +10,20 @@ import type { HostChecker } from '../host';
  *   have to be resolved to nodes against the project
  * - types have `getTypes()` instead of `types`, and no `isUnionOrIntersection()`
  * - types' `symbol` is a reference rather than a symbol (`getSymbol()`)
+ * - symbols have `name` and `escapedName`, but no `getName()` or `getEscapedName()`
+ * - types' `aliasSymbol`, `aliasTypeArguments`, `target`, and `typeParameters`
+ *   are references, which have getters (e.g. `getAliasSymbol()`)
+ * - index infos have `valueType` rather than `type`
  *
  * Symbols, types, and signatures are wrapped in proxies providing these, and
  * are unwrapped again when they're passed back to the checker.
  */
+// `ObjectFlags` of the TypeScript 7.1 API, which match TypeScript 5/6's
+const ObjectFlagsClass = 1 << 0;
+const ObjectFlagsInterface = 1 << 1;
+const ObjectFlagsReference = 1 << 2;
+const ObjectFlagsClassOrInterface = ObjectFlagsClass | ObjectFlagsInterface;
+
 export const createChecker = (checker: any, project: any): HostChecker => {
   const targets = new WeakMap<object, object>();
   const proxies = new WeakMap<object, object>();
@@ -68,6 +78,8 @@ export const createChecker = (checker: any, project: any): HostChecker => {
     'escapedName' in value && 'declarations' in value;
   const isType = (value: any) =>
     typeof value.getTypes === 'function' && 'flags' in value;
+  const isIndexInfo = (value: any) =>
+    'keyType' in value && 'valueType' in value;
   const isSignature = (value: any) =>
     typeof value.getReturnType === 'function' && 'parameters' in value;
 
@@ -84,6 +96,8 @@ export const createChecker = (checker: any, project: any): HostChecker => {
       return wrapType(value);
     } else if (isSignature(value)) {
       return wrapSignature(value);
+    } else if (isIndexInfo(value)) {
+      return wrapIndexInfo(value);
     } else {
       return value;
     }
@@ -106,6 +120,10 @@ export const createChecker = (checker: any, project: any): HostChecker => {
         };
       } else if (key === 'valueDeclaration') {
         return { value: resolveHandle(target.valueDeclaration) };
+      } else if (key === 'getName') {
+        return { value: () => target.name };
+      } else if (key === 'getEscapedName') {
+        return { value: () => target.escapedName };
       }
       return undefined;
     });
@@ -122,6 +140,25 @@ export const createChecker = (checker: any, project: any): HostChecker => {
           };
         case 'symbol':
           return { value: wrap(target.getSymbol()) };
+        case 'aliasSymbol':
+          return { value: wrap(target.getAliasSymbol()) };
+        case 'aliasTypeArguments':
+          return { value: wrap(target.getAliasTypeArguments()) };
+        case 'target':
+          return {
+            value:
+              target.objectFlags & ObjectFlagsReference
+                ? wrap(target.getTarget())
+                : undefined,
+          };
+        case 'typeParameters':
+          return {
+            value:
+              target.objectFlags &
+              (ObjectFlagsClassOrInterface | ObjectFlagsReference)
+                ? wrap(target.getTypeParameters())
+                : undefined,
+          };
         case 'resolvedTypeArguments':
           return {
             value: target.isTypeReference()
@@ -145,6 +182,19 @@ export const createChecker = (checker: any, project: any): HostChecker => {
             : undefined;
         }
       }
+    });
+
+  // Index infos have `valueType` rather than `type`
+  const wrapIndexInfo = (info: object) =>
+    createProxy(info, (target, key) => {
+      if (key === 'type' || key === 'valueType') {
+        return { value: wrap(target.valueType) };
+      } else if (key === 'keyType') {
+        return { value: wrap(target.keyType) };
+      } else if (key === 'declaration') {
+        return { value: resolveHandle(target.declaration) };
+      }
+      return undefined;
     });
 
   const wrapSignature = (signature: object) =>

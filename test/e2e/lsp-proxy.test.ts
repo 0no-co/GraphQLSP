@@ -12,6 +12,10 @@ import {
   positionAt,
 } from '../../packages/graphqlsp/src/languageFeatures';
 
+// The TypeScript 7.1+ language server to proxy: `typescript` or `tsrs`
+const compilerPackage =
+  process.env.GRAPHQLSP_TS7_COMPILER === 'tsrs' ? 'tsrs' : 'typescript-7';
+
 const root = path.resolve('test/e2e/fixture-project-ts7');
 const fileName = path.join(root, 'src/valid.ts');
 const uri = pathToFileURL(fileName).href;
@@ -58,7 +62,7 @@ beforeAll(async () => {
       '--stdio',
       '--no-persist',
       '--typescript',
-      path.join(root, 'node_modules/typescript-7'),
+      path.join(root, 'node_modules', compilerPackage),
     ],
     { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] }
   );

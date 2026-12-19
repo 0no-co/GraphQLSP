@@ -151,16 +151,16 @@ For projects with `contentMappers` in their tsconfig, pass
 `runExternalCode: true` to resolve imports from mapped files, such as
 `.graphql` files used by `@gql.tada/content-mapper`. Mappers run external
 processes, as with `tsc --runExternalCode`. GraphQLSP checks the JS/TS consumers;
-the mappers report diagnostics for the mapped files themselves. The tsrs API
-does not run content mappers yet.
+the mappers report diagnostics for the mapped files themselves. With tsrs,
+content mappers require tsrs 7.1.0 or newer.
 
 ### Connecting to an existing language server
 
 Custom integrations can use `createLanguageServerSession` with an API pipe
-from a running TypeScript 7.1+ language server. The compiler package must match
-the installation running that server. A pipe can come from the TypeScript
-extension's `sdk.initializeAPIConnection()`, or the `pipe` field returned by
-the server's `custom/initializeAPISession` request.
+from a running TypeScript 7.1+ or tsrs 7.1.0+ language server. The compiler
+package must match the installation running that server. A pipe can come from
+the TypeScript extension's `sdk.initializeAPIConnection()`, or the `pipe` field
+returned by the server's `custom/initializeAPISession` request.
 
 The following belongs in your integration's worker; `sdk`, `fileName`, and
 `currentText` are supplied by the integration. `fileName` is an absolute path.
@@ -291,13 +291,16 @@ an aliased compiler package, use absolute paths for the proxy script and
 node /absolute/path/to/node_modules/@0no-co/graphqlsp/bin/graphqlsp.cjs --stdio --typescript /absolute/path/to/node_modules/typescript
 ```
 
-| Proxy option          | Meaning                                                                                                                   |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `--stdio`             | Use the bundled stdio LSP entry point. stdout carries only LSP messages; logs go to stderr.                               |
-| `--typescript <path>` | Select the native TypeScript package directory or its `package.json`; defaults to the project-local `typescript` package. |
-| `--runExternalCode`   | Allow the native server to run tsconfig content mappers. Omitted by default.                                              |
-| `--no-persist`        | Disable writes of configured gql.tada introspection typings. Writes are enabled by default.                               |
-| `--help`              | Print command usage and exit.                                                                                             |
+To proxy tsrs's language server instead, pass the `tsrs` package (7.1.0 or
+newer) to `--typescript`.
+
+| Proxy option          | Meaning                                                                                                                             |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `--stdio`             | Use the bundled stdio LSP entry point. stdout carries only LSP messages; logs go to stderr.                                         |
+| `--typescript <path>` | Select the native TypeScript (or tsrs) package directory or its `package.json`; defaults to the project-local `typescript` package. |
+| `--runExternalCode`   | Allow the native server to run tsconfig content mappers. Omitted by default.                                                        |
+| `--no-persist`        | Disable writes of configured gql.tada introspection typings. Writes are enabled by default.                                         |
+| `--help`              | Print command usage and exit.                                                                                                       |
 
 **Can VS Code discover the npm package automatically, like the old plugin?**
 With TS 7, npm installation plus a tsconfig entry is not sufficient. Use the

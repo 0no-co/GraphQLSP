@@ -1,0 +1,12 @@
+{
+  "name": "fixture-script-mapper",
+  "private": true,
+  "typescript": {
+    "contentMapper": {
+      "exec": [
+        "node",
+        "./server.js"
+      ]
+    }
+  }
+}

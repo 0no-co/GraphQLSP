@@ -12,7 +12,25 @@ const fixturePath = path.resolve(__dirname, 'fixture-project-ts7');
 const projectPath = path.join(fixturePath, '.tmp-content-mapper');
 const tsconfigPath = path.join(projectPath, 'tsconfig.json');
 const require = createRequire(path.join(fixturePath, 'tsconfig.json'));
-const compilerPath = require.resolve('typescript-7/package.json');
+
+// The TypeScript 7.1 API implementations to check with, as in ts7.test.ts
+const compilers = [
+  {
+    label: 'TypeScript 7',
+    name: 'typescript' as const,
+    compilerPath: require.resolve('typescript-7/package.json'),
+  },
+  {
+    label: 'tsrs',
+    name: 'tsrs' as const,
+    compilerPath: require.resolve('tsrs/package.json'),
+  },
+].filter(
+  compiler =>
+    (compiler.name !== 'tsrs' || process.platform !== 'win32') &&
+    (!process.env.GRAPHQLSP_TS7_COMPILER ||
+      process.env.GRAPHQLSP_TS7_COMPILER === compiler.name)
+);
 
 // `fixture-script-mapper` maps `.vue` and `.svelte` files to the TypeScript in
 // their `<script>` block, like a framework's content mapper would
@@ -83,10 +101,12 @@ afterAll(() => {
   fs.rmSync(projectPath, { recursive: true, force: true });
 });
 
-describe('content-mapped files on TypeScript 7.1', () => {
+describe.each(compilers)('content-mapped files on $label', compiler => {
+  const { compilerPath } = compiler;
   const check = async (runExternalCode: boolean) => {
     const result = await checkProject({
       tsconfigPath,
+      compiler: compiler.name,
       compilerPath,
       runExternalCode,
     });
@@ -135,7 +155,12 @@ describe('content-mapped files on TypeScript 7.1', () => {
 
   it('converts offsets in mapped files to positions in the original file', async () => {
     const position = await withProject(
-      { tsconfigPath, compilerPath, runExternalCode: true },
+      {
+        tsconfigPath,
+        compiler: compiler.name,
+        compilerPath,
+        runExternalCode: true,
+      },
       project => {
         const fileName = path.join(projectPath, 'src/Pokemon.vue');
         expect(project.rootFileNames).toContain(fileName);

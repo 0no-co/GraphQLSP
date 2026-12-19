@@ -161,12 +161,7 @@ describe.each(servers)('language server session with $label', server => {
   let languageServer: LanguageServer;
   let session: LanguageServerSession | undefined;
   let schemaChanges = 0;
-  // Set when the language server doesn't provide API sessions
-  let unsupported: string | undefined;
-  const requireSession = (context: TestContext) => {
-    if (unsupported) context.skip(unsupported);
-    return session!;
-  };
+  const requireSession = (_context: TestContext) => session!;
 
   beforeAll(async () => {
     const packageJson = JSON.parse(
@@ -190,19 +185,10 @@ describe.each(servers)('language server session with $label', server => {
         .replace('...pokemonFields', '...pokemonFields\n        nmae')
     );
 
-    let pipe: string;
-    try {
-      ({ pipe } = await languageServer.request(
-        'custom/initializeAPISession',
-        {}
-      ));
-    } catch (error) {
-      // tsrs doesn't implement API sessions yet
-      if (!/not ported|MethodNotFound|not found/i.test(String(error)))
-        throw error;
-      unsupported = `${server.label}: ${error}`;
-      return;
-    }
+    const { pipe } = await languageServer.request(
+      'custom/initializeAPISession',
+      {}
+    );
     session = await createLanguageServerSession({
       compiler: server.name,
       packageJsonPath: server.packageJsonPath,

@@ -288,7 +288,12 @@ describe('.graphql files created while the server runs', () => {
         '',
       ].join('\n')
     );
-    server = new TSServer(projectPath, { debugLog: false });
+    // Editors watch files for tsserver, which lets the tests report new files
+    // deterministically instead of waiting for OS file watcher events
+    server = new TSServer(projectPath, {
+      debugLog: false,
+      args: ['--canUseWatchEvents'],
+    });
     server.sendCommand('open', {
       file: importer,
       fileContent: read(importer),
@@ -306,28 +311,23 @@ describe('.graphql files created while the server runs', () => {
 
   it('adds new .graphql files to the project without opening them', async () => {
     fs.writeFileSync(unimported, 'query Unimported {\n  notAField\n}\n');
-    let fileNames: string[] = [];
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const seen = server.responses.length;
-      server.sendCommand('projectInfo', {
-        file: importer,
-        needFileNameList: true,
-      } satisfies ts.server.protocol.ProjectInfoRequestArgs);
-      await server.waitForResponse(
+    server.notifyWatchers('created', unimported);
+    const seen = server.responses.length;
+    server.sendCommand('projectInfo', {
+      file: importer,
+      needFileNameList: true,
+    } satisfies ts.server.protocol.ProjectInfoRequestArgs);
+    await server.waitForResponse(
+      response =>
+        response.type === 'response' && response.command === 'projectInfo'
+    );
+    const response = server.responses
+      .slice(seen)
+      .find(
         response =>
           response.type === 'response' && response.command === 'projectInfo'
-      );
-      const response = server.responses
-        .slice(seen)
-        .find(
-          response =>
-            response.type === 'response' && response.command === 'projectInfo'
-        ) as ts.server.protocol.ProjectInfoResponse;
-      fileNames = response.body!.fileNames!;
-      if (fileNames.includes(unimported)) break;
-      await new Promise(resolve => setTimeout(resolve, 250));
-    }
-    expect(fileNames).toContain(unimported);
+      ) as ts.server.protocol.ProjectInfoResponse;
+    expect(response.body!.fileNames).toContain(unimported);
   });
 
   it('resolves imports of new .graphql files', async () => {
@@ -335,6 +335,7 @@ describe('.graphql files created while the server runs', () => {
       added,
       'query Added {\n  pokemon(id: "1") {\n    id\n    notAField\n  }\n}\n'
     );
+    server.notifyWatchers('created', added);
     const diagnostics = await pollDiagnostics(server, importer, diagnostics =>
       diagnostics.some(diagnostic => diagnostic.code === 2322)
     );

@@ -5,6 +5,19 @@ import ts from 'typescript/lib/tsserverlibrary';
 
 type Command = `${ts.server.protocol.CommandTypes}`;
 
+type WatchEventKind = 'created' | 'updated' | 'deleted';
+
+interface Watcher {
+  path: string;
+  directory: boolean;
+  recursive: boolean;
+  ignoreUpdate: boolean;
+}
+
+/** Converts a path to tsserver's normalized (forward-slash) form */
+const toServerPath = (file: string) =>
+  path.resolve(file).split(path.sep).join('/');
+
 export class TSServer {
   #server: ChildProcess;
   #seq = 0;
@@ -16,6 +29,10 @@ export class TSServer {
     | undefined;
 
   responses: Array<ts.server.protocol.Response | ts.server.protocol.Event> = [];
+
+  /** File system watchers tsserver asked the client to create, when it runs
+   * with `--canUseWatchEvents` */
+  #watchers = new Map<number, Watcher>();
 
   constructor(
     public projectPath: string,
@@ -53,6 +70,8 @@ export class TSServer {
           data.body.file = path.normalize(data.body.file);
         }
 
+        if (data?.type === 'event') this.#trackWatcher(data);
+
         this.responses.push(data);
 
         if (this.#resolvePromise && this.#waitFor?.(data)) {
@@ -70,6 +89,60 @@ export class TSServer {
     });
 
     this.#server = server;
+  }
+
+  #trackWatcher(event: ts.server.protocol.Event) {
+    const body = event.body as any;
+    switch (event.event) {
+      case 'createFileWatcher':
+        this.#watchers.set(body.id, {
+          path: body.path,
+          directory: false,
+          recursive: false,
+          ignoreUpdate: false,
+        });
+        break;
+      case 'createDirectoryWatcher':
+        this.#watchers.set(body.id, {
+          path: body.path,
+          directory: true,
+          recursive: !!body.recursive,
+          ignoreUpdate: !!body.ignoreUpdate,
+        });
+        break;
+      case 'closeFileWatcher':
+        this.#watchers.delete(body.id);
+        break;
+    }
+  }
+
+  /** Notifies tsserver's watchers of a file system change, like editors do
+   * when they start tsserver with `--canUseWatchEvents`.
+   *
+   * @remarks
+   * Change notifications from the OS arrive with an unbounded delay (e.g.
+   * FSEvents on macOS under load), so tests that rely on tsserver's own
+   * watchers race them. Requests sent after this see the change. */
+  notifyWatchers(kind: WatchEventKind, file: string) {
+    const filePath = toServerPath(file);
+    const changes: ts.server.protocol.WatchChangeRequestArgs[] = [];
+    for (const [id, watcher] of this.#watchers) {
+      if (watcher.directory && kind === 'updated' && watcher.ignoreUpdate) {
+        continue;
+      }
+      const matches = !watcher.directory
+        ? watcher.path === filePath
+        : watcher.recursive
+          ? filePath.startsWith(`${watcher.path}/`)
+          : path.posix.dirname(filePath) === watcher.path;
+      if (matches) changes.push({ id, [kind]: [filePath] });
+    }
+    if (!changes.length) {
+      throw new Error(
+        `No watcher for ${file}; start tsserver with --canUseWatchEvents`
+      );
+    }
+    this.sendCommand('watchChange', changes as any);
   }
 
   sendCommand(command: Command, args?: Record<string, unknown>) {

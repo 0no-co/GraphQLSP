@@ -1,5 +1,26 @@
 # @0no-co/graphqlsp
 
+## 1.20.0
+
+### Minor Changes
+
+- Support `.graphql` files through `@gql.tada/content-mapper`. When a project's `tsconfig.json` registers the content mapper under `contentMappers` (which TypeScript 7.1+ uses for `.graphql` imports, and TypeScript 5/6 ignore), GraphQLSP loads it from the project and adds `.graphql` files to the TypeScript project as their typed `gql.tada` modules. Imports of `.graphql` files are typed in the editor, and `.graphql` files get schema validation, completions, hover information, go-to-definition, and fragment references and renames, mapped back onto their original GraphQL source. GraphQL files that aren't mapped no longer show TypeScript errors when an editor sends them to the TypeScript server
+  Submitted by [@JoviDeCroock](https://github.com/JoviDeCroock) (See [#436](https://github.com/0no-co/GraphQLSP/pull/436))
+- Expose hover, completion, schema definitions, fragment references and rename, quick fixes, and fragment extraction through TypeScript 7.1 language-server API sessions. Add the `graphqlsp --stdio` LSP proxy for other editors.
+  Preserve native TypeScript capabilities, keep GraphQL completion resolution local, reject stale cross-file edits, recover local schemas after deletion/recreation, and await named schemas before the first feature request. The VS Code integration also disposes native providers when switching back to classic TypeScript or resetting native enablement.
+  Drain API workers during shutdown and bound the native TS 7.1 cleanup hang with a documented two-second fallback that terminates the native child before acknowledging proxy shutdown. Document npm-only LSP setup, VS Code activation, standalone checks, session methods, configuration boundaries, platform requirements, and reproducible editor validation
+  Submitted by [@JoviDeCroock](https://github.com/JoviDeCroock) (See [#442](https://github.com/0no-co/GraphQLSP/pull/442))
+- Add `withProject` to `@0no-co/graphqlsp/check`, which loads a project with TypeScript (5, 6, or 7.1+) or tsrs and initializes GraphQLSP for it, so tools like the gql.tada CLI can run GraphQLSP's API and the project's type checker on TypeScript 7.1, which has no compiler API. The project exposes its files (`fileNames` and `rootFileNames`), type checker, compiler options, module resolution (`resolveModule`) and source positions (`getSourcePosition`), and `fileOverrides` replaces the contents of files it reads. GraphQLSP's API functions (e.g. `findAllCallExpressions`) are re-exported from `@0no-co/graphqlsp/check` for use with it.
+  `checkProject` now checks files mapped to TypeScript by content mappers (e.g. `.vue` and `.svelte` files) with `runExternalCode`, and reports their diagnostics at their positions in the original file
+  Submitted by [@JoviDeCroock](https://github.com/JoviDeCroock) (See [#443](https://github.com/0no-co/GraphQLSP/pull/443))
+
+### Patch Changes
+
+- ⚠️ Fix `graphqlsp --stdio --typescript <tsrs>` crashing on startup, since tsrs's binary is named `tsrs` rather than `tsc`
+  Submitted by [@JoviDeCroock](https://github.com/JoviDeCroock) (See [#443](https://github.com/0no-co/GraphQLSP/pull/443))
+- ⚠️ Fix hover information for `graphql()` documents that start on the same line as their opening quote. The document text was passed to the hover lookup with its quotes, which shifted the cursor on the first line and broke hovers in documents starting with `fragment`
+  Submitted by [@JoviDeCroock](https://github.com/JoviDeCroock) (See [#436](https://github.com/0no-co/GraphQLSP/pull/436))
+
 ## 1.19.0
 
 ### Minor Changes
